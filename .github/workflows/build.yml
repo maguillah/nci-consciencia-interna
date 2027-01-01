@@ -39,9 +39,9 @@ jobs:
         run: |
           chmod +x gradlew
           mkdir -p app
-          if [ ! -f app/debug.keystore ]; then
+          if [ ! -f debug.keystore ]; then
             keytool -genkeypair \
-              -keystore app/debug.keystore \
+              -keystore debug.keystore \
               -storepass android \
               -alias androiddebugkey \
               -keypass android \
