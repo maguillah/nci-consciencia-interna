@@ -195,6 +195,108 @@ enum class HistoryPeriodFilter(val label: String, val days: Int?) {
     ALL("Tudo", null)
 }
 
+enum class AgeGroup(
+    val key: String,
+    val label: String,
+    val phaseTitle: String,
+    val subtitle: String,
+    val toneNote: String
+) {
+    INFANCIA(
+        key = "INFANCIA",
+        label = "Infância",
+        phaseTitle = "Formar o freio",
+        subtitle = "Brincadeiras de corpo, pausa, equilíbrio e leitura simples (Trava ou Flui). Sem conteúdo adulto.",
+        toneNote = "Linguagem leve, visual amigável e desafios curtos para aprender a esperar e sentir o corpo."
+    ),
+    ADOLESCENCIA(
+        key = "ADOLESCENCIA",
+        label = "Adolescência",
+        phaseTitle = "Controlar o impulso forte",
+        subtitle = "Freio na raiva, delay de 1s, coragem e escolhas em escola, amigos, redes sociais e pressão do grupo.",
+        toneNote = "Foco em segurar explosões, lidar com provocações e fortalecer escolhas firmes."
+    ),
+    ADULTO(
+        key = "ADULTO",
+        label = "Idade adulta",
+        phaseTitle = "Fortalecer e aperfeiçoar",
+        subtitle = "Método completo do manuscrito: 39 protocolos, cronômetro em ms, reprogramação e correção em 5 passos.",
+        toneNote = "Análise rigorosa, prevenção de fadiga, programa de 30 dias e calibração contínua."
+    );
+
+    companion object {
+        fun fromKey(key: String): AgeGroup =
+            entries.firstOrNull { it.key == key } ?: ADULTO
+    }
+}
+
+enum class GameDifficulty(
+    val key: String,
+    val label: String,
+    val speedMultiplier: Float,
+    val rounds: Int,
+    val decisionSeconds: Int
+) {
+    FACIL("FACIL", "Fácil", 0.8f, 4, 12),
+    MEDIO("MEDIO", "Médio", 1.15f, 5, 8),
+    DIFICIL("DIFICIL", "Difícil", 1.55f, 6, 5);
+
+    companion object {
+        fun fromKey(key: String): GameDifficulty =
+            entries.firstOrNull { it.key == key } ?: MEDIO
+    }
+}
+
+enum class PracticalGameCategory(
+    val key: String,
+    val label: String,
+    val shortLabel: String,
+    val function: NciFunction
+) {
+    REACAO_FREIO("REACAO_FREIO", "Reação e Freio", "Reação", NciFunction.FREIO),
+    PRECISAO_MOTOR("PRECISAO_MOTOR", "Precisão e Controle Motor", "Precisão", NciFunction.FREIO),
+    ESCOLHA_PRESSAO("ESCOLHA_PRESSAO", "Escolha sob Pressão", "Pressão", NciFunction.CORRECAO),
+    CORPO_EMOCAO("CORPO_EMOCAO", "Leitura do Corpo e Emoção", "Corpo/Emoção", NciFunction.CORPO),
+    SOCIAL("SOCIAL", "Jogos Sociais", "Social", NciFunction.CONTROLE_EMOCIONAL),
+    CORAGEM("CORAGEM", "Jogos de Coragem", "Coragem", NciFunction.CORAGEM);
+
+    companion object {
+        fun fromKey(key: String): PracticalGameCategory =
+            entries.firstOrNull { it.key == key } ?: REACAO_FREIO
+    }
+}
+
+data class GameChoiceOption(
+    val text: String,
+    val choiceType: String,   // e.g. "AGRESSIVA", "NEUTRA", "CONCILIADORA", "IMEDIATA", "ADIADA", "CORAGEM", "TRAVOU", "CALMA"
+    val score: Int,
+    val impulsivity: Int,     // 0..100 (higher = more impulsive)
+    val isRegretRisk: Boolean,
+    val feedback: String
+)
+
+data class GameScenario(
+    val context: String,
+    val bodyCue: String = "",
+    val emotionLabel: String = "",
+    val signalExpected: String = "", // "TRAVA" or "FLUI" for body reading
+    val options: List<GameChoiceOption> = emptyList()
+)
+
+data class PracticalGameItem(
+    val id: Int,              // 101+ (never collides with Trainings 1..39)
+    val code: String,         // e.g. "G1"
+    val title: String,
+    val shortDesc: String,
+    val category: PracticalGameCategory,
+    val ageGroup: AgeGroup,
+    val function: NciFunction,
+    val xpReward: Int,
+    val scenarios: List<GameScenario> = emptyList(),
+    val isCanvasReaction: Boolean = false,
+    val isCanvasPrecision: Boolean = false
+)
+
 data class TrainingResultData(
     val score: Int,
     val metricLabel: String,
@@ -203,7 +305,13 @@ data class TrainingResultData(
     val reactionMs: Int = -1,
     val precisionPct: Int = -1,
     val respectedDelay: Boolean? = null,
-    val xpOverride: Int? = null
+    val xpOverride: Int? = null,
+    val ageGroupKey: String = AgeGroup.ADULTO.key,
+    val difficultyKey: String = GameDifficulty.MEDIO.key,
+    val sourceType: String = "TREINO", // "TREINO" | "JOGO"
+    val impulsivityScore: Int = -1,    // 0..100 (lower = calmer)
+    val choiceType: String = "",       // "AGRESSIVA" | "NEUTRA" | "CONCILIADORA" | "IMEDIATA" | "ADIADA" | etc.
+    val decisionOutcome: String = ""   // "ACERTO" | "ARREPENDIMENTO" | ""
 )
 
 data class FunctionAnalysis(
@@ -215,6 +323,24 @@ data class FunctionAnalysis(
     val lastResponseNote: String?
 )
 
+data class BehaviorAgeReport(
+    val ageGroup: AgeGroup,
+    val attempts: Int,
+    val gamesCount: Int,
+    val trainingsCount: Int,
+    val avgScore: Int,
+    val avgControl: Int,
+    val avgImpulsivity: Int?,
+    val avgReactionMs: Int?,
+    val avgPrecisionPct: Int?,
+    val consistencyPct: Int,
+    val state: NciStateLevel,
+    val strongestFunction: NciFunction?,
+    val weakestFunction: NciFunction?,
+    val recommendedActionTitle: String,
+    val recommendedTargetId: Int
+)
+
 data class PeriodScorePoint(
     val label: String,
     val avgScore: Int,
@@ -223,11 +349,15 @@ data class PeriodScorePoint(
 
 data class NciAnalysisReport(
     val totalAttempts: Int,
+    val gamesAttempts: Int = 0,
+    val trainingsAttempts: Int = 0,
     val overallScore: Int,
     val overallStdDev: Float,
     val overallState: NciStateLevel,
     val byFunction: List<FunctionAnalysis>,
+    val byAgeGroup: List<BehaviorAgeReport> = emptyList(),
     val weakestFunction: NciFunction,
+    val strongestFunction: NciFunction? = null,
     val recommendedTrainingId: Int,
     val recommendedReason: String,
     val missingForNextLevel: String,
@@ -238,7 +368,17 @@ data class NciAnalysisReport(
     val recent7Avg: Int?,
     val previous7Avg: Int?,
     val dailyStatePoints: List<PeriodScorePoint>,
-    val weeklyStatePoints: List<PeriodScorePoint>
+    val weeklyStatePoints: List<PeriodScorePoint>,
+    val avgReactionMs: Int? = null,
+    val avgPrecisionPct: Int? = null,
+    val avgImpulsivity: Int? = null,
+    val controlScore: Int = 0,
+    val consistencyPct: Int = 0,
+    val goodDecisionsCount: Int = 0,
+    val regretDecisionsCount: Int = 0,
+    val aggressiveChoices: Int = 0,
+    val neutralChoices: Int = 0,
+    val conciliatoryChoices: Int = 0
 )
 
 data class LastTrainingImpact(
@@ -249,5 +389,6 @@ data class LastTrainingImpact(
     val previousFunctionScore: Int?,
     val newFunctionScore: Int,
     val function: NciFunction,
-    val completedAtMs: Long
+    val completedAtMs: Long,
+    val isGame: Boolean = false
 )

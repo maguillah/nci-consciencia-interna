@@ -50,11 +50,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.audio.SoundManager
 import com.example.data.NciAnalyzer
+import com.example.data.content.AgeTrainingAdapter
 import com.example.data.content.TrainingsRepository
 import com.example.data.db.ProgramDayEntity
 import com.example.data.db.TrainingRecordEntity
+import com.example.data.model.AgeGroup
 import com.example.data.model.LastTrainingImpact
 import com.example.data.model.NciAnalysisReport
+import com.example.data.model.PracticalGameItem
 import com.example.data.model.TrainingCategory
 import com.example.data.model.TrainingEngine
 import com.example.data.model.TrainingItem
@@ -62,13 +65,15 @@ import com.example.data.model.TrainingResultData
 import com.example.ui.theme.NciThemeTokens
 
 enum class TrainingsSubTab(val label: String) {
-    LIST("39 Treinos"),
+    LIST("Treinos"),
+    GAMES("Jogos"),
     ANALYSIS("Estado do NCI"),
     HISTORY("Histórico")
 }
 
 @Composable
 fun TrainingsScreen(
+    activeAgeGroup: AgeGroup = AgeGroup.ADULTO,
     records: List<TrainingRecordEntity>,
     analysis: NciAnalysisReport,
     programDays: Map<Int, ProgramDayEntity>,
@@ -78,19 +83,22 @@ fun TrainingsScreen(
     onSubTabChange: (TrainingsSubTab) -> Unit = {},
     externalOpenTraining: TrainingItem? = null,
     onConsumeExternalOpen: () -> Unit = {},
-    onTrainingResult: (TrainingItem, TrainingResultData, (LastTrainingImpact) -> Unit) -> Unit
+    onTrainingResult: (TrainingItem, TrainingResultData, (LastTrainingImpact) -> Unit) -> Unit,
+    onGameResult: (PracticalGameItem, TrainingResultData, (LastTrainingImpact) -> Unit) -> Unit = { _, _, _ -> }
 ) {
     val nciColors = NciThemeTokens.colors
     var activeTraining by remember(externalOpenTraining) { mutableStateOf(externalOpenTraining) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<TrainingCategory?>(null) }
+    var showAllAdultTrainings by remember { mutableStateOf(false) }
+    var externalOpenGame by remember { mutableStateOf<PracticalGameItem?>(null) }
 
     val latestByTraining = remember(records) {
         records.groupBy { it.trainingId }.mapValues { (_, list) -> list.maxByOrNull { it.completedAt } }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        if (activeTraining == null) {
+        if (activeTraining == null && externalOpenGame == null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -135,6 +143,9 @@ fun TrainingsScreen(
             } else {
                 when (activeSubTab) {
                     TrainingsSubTab.LIST -> TrainingListView(
+                        activeAgeGroup = activeAgeGroup,
+                        showAllAdult = showAllAdultTrainings,
+                        onToggleShowAll = { showAllAdultTrainings = !showAllAdultTrainings },
                         bestByTraining = latestByTraining,
                         analysis = analysis,
                         currentStreak = currentStreak,
@@ -144,10 +155,23 @@ fun TrainingsScreen(
                         onCategoryChange = { selectedCategory = it },
                         onStartTraining = { activeTraining = it }
                     )
+                    TrainingsSubTab.GAMES -> PracticalGamesSection(
+                        activeAgeGroup = activeAgeGroup,
+                        records = records,
+                        sound = sound,
+                        externalOpenGame = externalOpenGame,
+                        onConsumeExternalGame = { externalOpenGame = null },
+                        onOpenAnalysis = { onSubTabChange(TrainingsSubTab.ANALYSIS) },
+                        onGameResult = onGameResult
+                    )
                     TrainingsSubTab.ANALYSIS -> NciAnalysisDashboardView(
                         report = analysis,
                         programDays = programDays,
-                        onStartTraining = { activeTraining = it }
+                        onStartTraining = { activeTraining = it },
+                        onStartGame = { game ->
+                            externalOpenGame = game
+                            onSubTabChange(TrainingsSubTab.GAMES)
+                        }
                     )
                     TrainingsSubTab.HISTORY -> TrainingHistoryView(records = records)
                 }
@@ -158,6 +182,9 @@ fun TrainingsScreen(
 
 @Composable
 private fun TrainingListView(
+    activeAgeGroup: AgeGroup,
+    showAllAdult: Boolean,
+    onToggleShowAll: () -> Unit,
     bestByTraining: Map<Int, TrainingRecordEntity?>,
     analysis: NciAnalysisReport,
     currentStreak: Int,
@@ -168,8 +195,11 @@ private fun TrainingListView(
     onStartTraining: (TrainingItem) -> Unit
 ) {
     val nciColors = NciThemeTokens.colors
-    val all = TrainingsRepository.all
-    val filtered = remember(searchQuery, selectedCategory) {
+    val all = remember(activeAgeGroup, showAllAdult) {
+        if (showAllAdult || activeAgeGroup == AgeGroup.ADULTO) TrainingsRepository.all
+        else AgeTrainingAdapter.trainingsFor(activeAgeGroup)
+    }
+    val filtered = remember(all, searchQuery, selectedCategory) {
         all.filter { item ->
             val catOk = selectedCategory == null || item.category == selectedCategory
             val q = searchQuery.trim().lowercase()
@@ -189,16 +219,30 @@ private fun TrainingListView(
         item {
             Column {
                 Text(
-                    text = "Treinos e Testes — 39 Jogáveis",
+                    text = "${activeAgeGroup.label} — ${activeAgeGroup.phaseTitle}",
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "${bestByTraining.size}/${all.size} praticados • Estado atual: ${analysis.overallState.label} (${analysis.overallState.scaleCode})",
+                    text = "${bestByTraining.keys.count { id -> all.any { it.id == id } }}/${all.size} praticados • Estado: ${analysis.overallState.label} (${analysis.overallState.scaleCode})",
                     style = MaterialTheme.typography.bodySmall,
                     color = stateColorFor(analysis.overallState)
                 )
-                Spacer(Modifier.height(10.dp))
+                if (activeAgeGroup != AgeGroup.ADULTO) {
+                    Spacer(Modifier.height(6.dp))
+                    FilterChip(
+                        selected = showAllAdult,
+                        onClick = onToggleShowAll,
+                        label = {
+                            Text(if (showAllAdult) "Mostrando todos os 39 (voltar p/ ${activeAgeGroup.label})" else "Ver também os 39 treinos completos")
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = nciColors.nciGoldContainer,
+                            selectedLabelColor = nciColors.nciGold
+                        )
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),

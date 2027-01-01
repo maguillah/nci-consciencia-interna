@@ -35,13 +35,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import com.example.data.content.WorkRepository
+import com.example.data.model.AgeGroup
 import com.example.ui.theme.NciThemeTokens
 
 @Composable
 fun WorkScreen(
     darkThemeEnabled: Boolean,
     soundEnabled: Boolean,
+    activeAgeGroup: AgeGroup = AgeGroup.ADULTO,
+    onChangeAgeGroup: (AgeGroup) -> Unit = {},
     onToggleTheme: () -> Unit,
     onToggleSound: () -> Unit,
     onCopiedMessage: (String) -> Unit
@@ -203,6 +208,33 @@ fun WorkScreen(
                         Text("Sons suaves offline", style = MaterialTheme.typography.bodyMedium)
                     }
                     Switch(checked = soundEnabled, onCheckedChange = { onToggleSound() })
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Faixa etária dos treinos e jogos",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                Text(
+                    text = "${activeAgeGroup.label}: ${activeAgeGroup.phaseTitle}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = nciColors.nciGold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AgeGroup.entries.forEach { group ->
+                        FilterChip(
+                            selected = activeAgeGroup == group,
+                            onClick = { onChangeAgeGroup(group) },
+                            label = { Text(group.label) },
+                            modifier = Modifier.testTag("settings_age_${group.key.lowercase()}"),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = nciColors.nciGoldContainer,
+                                selectedLabelColor = nciColors.nciGold
+                            )
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(10.dp))

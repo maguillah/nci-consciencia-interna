@@ -6,7 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.audio.SoundManager
 import com.example.data.NciAnalyzer
 import com.example.data.NciRepository
+import com.example.data.content.AgeTrainingAdapter
 import com.example.data.content.LessonsRepository
+import com.example.data.content.PracticalGamesRepository
 import com.example.data.content.SimulationsRepository
 import com.example.data.content.TrainingsRepository
 import com.example.data.db.DailyXpEntity
@@ -18,8 +20,10 @@ import com.example.data.db.ScaleAssessmentEntity
 import com.example.data.db.SimulationRecordEntity
 import com.example.data.db.TrainingRecordEntity
 import com.example.data.db.UserProfileEntity
+import com.example.data.model.AgeGroup
 import com.example.data.model.LastTrainingImpact
 import com.example.data.model.NciAnalysisReport
+import com.example.data.model.PracticalGameItem
 import com.example.data.model.TrainingItem
 import com.example.data.model.TrainingResultData
 import java.text.SimpleDateFormat
@@ -52,6 +56,7 @@ data class NciUiState(
     val dailyPractice: TrainingItem = TrainingsRepository.all.first(),
     val analysis: NciAnalysisReport = NciAnalyzer.analyze(emptyList())
 ) {
+    val activeAgeGroup: AgeGroup get() = AgeGroup.fromKey(profile.ageGroupKey)
     val level: Int get() = (profile.totalXp / 200) + 1
     val levelTitle: String
         get() = when {
@@ -63,7 +68,8 @@ data class NciUiState(
         }
     val xpInCurrentLevel: Int get() = profile.totalXp % 200
     val xpProgressFraction: Float get() = (xpInCurrentLevel / 200f).coerceIn(0f, 1f)
-    val completedTrainingsCount: Int get() = trainingRecords.map { it.trainingId }.toSet().size
+    val completedTrainingsCount: Int get() = trainingRecords.filter { it.trainingId < 100 }.map { it.trainingId }.toSet().size
+    val completedGamesCount: Int get() = trainingRecords.filter { it.trainingId >= 100 }.map { it.trainingId }.toSet().size
     val completedSimulationsCount: Int get() = simulationRecords.map { it.simulationId }.toSet().size
     val latestScaleLevel: Int? get() = scaleAssessments.firstOrNull()?.level
     val totalLessons: Int get() = LessonsRepository.all.size
@@ -84,10 +90,10 @@ class NciViewModel(application: Application) : AndroidViewModel(application) {
     private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val toastEvents = _toastEvents.asSharedFlow()
 
-    private val dailyTraining: TrainingItem = run {
+    private fun dailyTrainingFor(ageGroup: AgeGroup): TrainingItem {
         val dayOfYear = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
-        val pool = TrainingsRepository.all
-        pool[dayOfYear % pool.size]
+        val pool = AgeTrainingAdapter.trainingsFor(ageGroup)
+        return pool[dayOfYear % pool.size]
     }
 
     private data class CoreSlice(
@@ -139,7 +145,9 @@ class NciViewModel(application: Application) : AndroidViewModel(application) {
                 xp = xpByDate[key]?.xp ?: 0
             )
         }
-        val report = NciAnalyzer.analyze(core.trainings)
+        val activeAge = AgeGroup.fromKey(core.profile.ageGroupKey)
+        val daily = dailyTrainingFor(activeAge)
+        val report = NciAnalyzer.analyze(core.trainings, activeAgeGroup = activeAge)
         NciUiState(
             profile = core.profile,
             completedLessonIds = core.lessons.filter { it.completed }.map { it.lessonId }.toSet(),
@@ -149,13 +157,13 @@ class NciViewModel(application: Application) : AndroidViewModel(application) {
             scaleAssessments = extra.scale,
             diaryEntries = extra.diary,
             sevenDayChart = chart,
-            dailyPractice = dailyTraining,
+            dailyPractice = daily,
             analysis = report
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = NciUiState(dailyPractice = dailyTraining)
+        initialValue = NciUiState(dailyPractice = dailyTrainingFor(AgeGroup.ADULTO))
     )
 
     fun toggleSound() {
@@ -167,6 +175,14 @@ class NciViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleTheme() {
         viewModelScope.launch {
             repo.toggleTheme()
+        }
+    }
+
+    fun setAgeGroup(group: AgeGroup) {
+        viewModelScope.launch {
+            repo.setAgeGroup(group.key)
+            sound.playSuccess()
+            _toastEvents.tryEmit("Faixa etária definida: ${group.label} (${group.phaseTitle})")
         }
     }
 
@@ -191,10 +207,22 @@ class NciViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val xp = result.xpOverride ?: training.xpReward
         val function = NciAnalyzer.functionForTraining(training.id)
+        val activeAge = uiState.value.activeAgeGroup
         val beforeRecords = uiState.value.trainingRecords
-        val beforeReport = NciAnalyzer.analyze(beforeRecords)
+        val beforeReport = NciAnalyzer.analyze(beforeRecords, activeAgeGroup = activeAge)
         val prevFnMeta = beforeReport.byFunction.firstOrNull { it.function == function }
         val prevFnScore = if (prevFnMeta != null && prevFnMeta.attempts > 0) prevFnMeta.avgScore else null
+        val isDaily = training.id == uiState.value.dailyPractice.id
+        val effectiveAgeKey = if (result.sourceType == "JOGO") result.ageGroupKey else activeAge.key
+        val inferredImpulsivity = if (result.impulsivityScore >= 0) result.impulsivityScore else when {
+            result.respectedDelay == false -> 85
+            result.score >= 80 -> 18
+            result.score >= 60 -> 38
+            else -> 72
+        }
+        val inferredOutcome = result.decisionOutcome.ifBlank {
+            if (result.score >= 65) "ACERTO" else "ARREPENDIMENTO"
+        }
 
         viewModelScope.launch {
             val savedEntity = repo.recordTrainingCompletion(
@@ -208,20 +236,31 @@ class NciViewModel(application: Application) : AndroidViewModel(application) {
                 precisionPct = result.precisionPct,
                 respectedDelay = result.respectedDelay,
                 summaryNote = result.summaryNote,
-                isDailyPractice = training.id == dailyTraining.id
+                ageGroupKey = effectiveAgeKey,
+                difficultyKey = result.difficultyKey,
+                sourceType = result.sourceType,
+                impulsivityScore = inferredImpulsivity,
+                choiceType = result.choiceType,
+                decisionOutcome = inferredOutcome,
+                isDailyPractice = isDaily
             )
-            val afterReport = NciAnalyzer.analyze(listOf(savedEntity) + beforeRecords)
+            val afterReport = NciAnalyzer.analyze(listOf(savedEntity) + beforeRecords, activeAgeGroup = activeAge)
             val newFnScore = afterReport.byFunction.first { it.function == function }.avgScore
 
             val impact = LastTrainingImpact(
                 training = training,
-                result = result,
+                result = result.copy(
+                    ageGroupKey = effectiveAgeKey,
+                    impulsivityScore = inferredImpulsivity,
+                    decisionOutcome = inferredOutcome
+                ),
                 previousOverallState = beforeReport.overallState,
                 newOverallState = afterReport.overallState,
                 previousFunctionScore = prevFnScore,
                 newFunctionScore = newFnScore,
                 function = function,
-                completedAtMs = savedEntity.completedAt
+                completedAtMs = savedEntity.completedAt,
+                isGame = result.sourceType == "JOGO" || training.id >= 100
             )
             onImpactReady(impact)
             if (result.score >= 65) {
@@ -232,6 +271,19 @@ class NciViewModel(application: Application) : AndroidViewModel(application) {
             sound.vibrateLight()
             _toastEvents.tryEmit("Resultado salvo: ${afterReport.overallState.label} • +$xp XP")
         }
+    }
+
+    fun recordGameResult(
+        game: PracticalGameItem,
+        result: TrainingResultData,
+        onImpactReady: (LastTrainingImpact) -> Unit = {}
+    ) {
+        val asTraining = PracticalGamesRepository.asTrainingItem(game)
+        recordTrainingResult(
+            training = asTraining,
+            result = result.copy(sourceType = "JOGO", ageGroupKey = game.ageGroup.key),
+            onImpactReady = onImpactReady
+        )
     }
 
     fun recordSimulation(simulationId: Int, layer: String, xp: Int) {

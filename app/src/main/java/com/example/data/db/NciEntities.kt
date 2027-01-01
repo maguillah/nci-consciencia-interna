@@ -12,7 +12,9 @@ data class UserProfileEntity(
     val soundEnabled: Boolean = true,
     val darkThemeEnabled: Boolean = true,
     val dailyPracticeDate: String = "",
-    val dailyPracticeDone: Boolean = false
+    val dailyPracticeDone: Boolean = false,
+    val ageGroupKey: String = "ADULTO",
+    val ageGroupSelected: Boolean = false
 )
 
 @Entity(tableName = "lesson_progress")
@@ -35,7 +37,13 @@ data class TrainingRecordEntity(
     val reactionMs: Int = -1,
     val precisionPct: Int = -1,
     val respectedDelay: Int = -1, // -1=N/A, 0=Não, 1=Sim
-    val summaryNote: String = ""
+    val summaryNote: String = "",
+    val ageGroupKey: String = "ADULTO",
+    val difficultyKey: String = "MEDIO",
+    val sourceType: String = "TREINO", // "TREINO" | "JOGO"
+    val impulsivityScore: Int = -1,    // 0..100
+    val choiceType: String = "",
+    val decisionOutcome: String = ""   // "ACERTO" | "ARREPENDIMENTO" | ""
 )
 
 @Entity(tableName = "simulation_records")

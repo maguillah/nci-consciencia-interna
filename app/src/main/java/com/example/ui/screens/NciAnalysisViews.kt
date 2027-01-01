@@ -59,15 +59,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.NciAnalyzer
+import com.example.data.content.PracticalGamesRepository
 import com.example.data.content.TrainingsRepository
 import com.example.data.db.ProgramDayEntity
 import com.example.data.db.TrainingRecordEntity
+import com.example.data.model.AgeGroup
 import com.example.data.model.HistoryPeriodFilter
 import com.example.data.model.LastTrainingImpact
 import com.example.data.model.NciAnalysisReport
 import com.example.data.model.NciFunction
 import com.example.data.model.NciStateLevel
 import com.example.data.model.PeriodScorePoint
+import com.example.data.model.PracticalGameItem
 import com.example.data.model.TrainingItem
 import com.example.ui.theme.NciThemeTokens
 import java.text.SimpleDateFormat
@@ -200,12 +203,27 @@ fun PostTrainingImpactView(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     if (impact.result.reactionMs > 0) {
                         MetricMiniChip("Tempo", "${impact.result.reactionMs} ms", nciColors.consciente)
                     }
                     if (impact.result.precisionPct >= 0) {
                         MetricMiniChip("Precisão", "${impact.result.precisionPct}%", nciColors.nciGold)
+                    }
+                    if (impact.result.impulsivityScore >= 0) {
+                        val impColor = if (impact.result.impulsivityScore <= 40) nciColors.success else nciColors.impulso
+                        MetricMiniChip("Impulso", "${impact.result.impulsivityScore}/100", impColor)
+                    }
+                    if (impact.result.decisionOutcome.isNotBlank()) {
+                        val outOk = impact.result.decisionOutcome == "ACERTO"
+                        MetricMiniChip(
+                            "Decisão",
+                            if (outOk) "Acerto" else "Risco de arrepend.",
+                            if (outOk) nciColors.success else nciColors.impulso
+                        )
                     }
                     impact.result.respectedDelay?.let { ok ->
                         MetricMiniChip(
@@ -283,7 +301,7 @@ fun PostTrainingImpactView(
                     containerColor = MaterialTheme.colorScheme.surfaceContainer,
                     contentColor = MaterialTheme.colorScheme.onSurface
                 )
-            ) { Text("39 Treinos") }
+            ) { Text(if (impact.isGame) "Jogos" else "Treinos") }
         }
     }
 }
@@ -308,10 +326,14 @@ private fun MetricMiniChip(label: String, value: String, color: Color) {
 fun NciAnalysisDashboardView(
     report: NciAnalysisReport,
     programDays: Map<Int, ProgramDayEntity>,
-    onStartTraining: (TrainingItem) -> Unit
+    onStartTraining: (TrainingItem) -> Unit,
+    onStartGame: (PracticalGameItem) -> Unit = {}
 ) {
     val nciColors = NciThemeTokens.colors
     val stateAccent = stateColorFor(report.overallState)
+    val recommendedGame = remember(report.recommendedTrainingId) {
+        PracticalGamesRepository.findById(report.recommendedTrainingId)
+    }
     val recommended = remember(report.recommendedTrainingId) {
         TrainingsRepository.all.firstOrNull { it.id == report.recommendedTrainingId }
     }
@@ -464,9 +486,11 @@ fun NciAnalysisDashboardView(
             }
         }
 
-        // Treino recomendado para subir de nível
-        if (recommended != null) {
+        // Treino ou jogo recomendado para subir de nível
+        if (recommendedGame != null || recommended != null) {
             item {
+                val recCode = recommendedGame?.code ?: recommended?.code.orEmpty()
+                val recTitle = recommendedGame?.title ?: recommended?.title.orEmpty()
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(18.dp),
@@ -474,11 +498,18 @@ fun NciAnalysisDashboardView(
                     border = BorderStroke(1.dp, nciColors.nciGold.copy(alpha = 0.45f))
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("PRÓXIMO TREINO RECOMENDADO", style = MaterialTheme.typography.labelSmall, color = nciColors.nciGold)
-                        Text("${recommended.code} — ${recommended.title}", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            if (recommendedGame != null) "PRÓXIMO JOGO RECOMENDADO" else "PRÓXIMO TREINO RECOMENDADO",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = nciColors.nciGold
+                        )
+                        Text("$recCode — $recTitle", style = MaterialTheme.typography.titleMedium)
                         Text(report.recommendedReason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Button(
-                            onClick = { onStartTraining(recommended) },
+                            onClick = {
+                                if (recommendedGame != null) onStartGame(recommendedGame)
+                                else if (recommended != null) onStartTraining(recommended)
+                            },
                             modifier = Modifier.fillMaxWidth().height(48.dp),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = nciColors.nciGold)
@@ -534,6 +565,125 @@ fun NciAnalysisDashboardView(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+
+        // Relatório de Comportamento (métricas globais de ação)
+        item {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("analysis_behavior_report_card"),
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, nciColors.borderSubtle)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Relatório de Comportamento", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "${report.trainingsAttempts} treino(s) • ${report.gamesAttempts} jogo(s) prático(s)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = nciColors.nciGold
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MetricMiniChip("Controle", "${report.controlScore}/100", nciColors.success)
+                        report.avgImpulsivity?.let {
+                            MetricMiniChip("Impulsiv.", "$it/100", if (it <= 40) nciColors.success else nciColors.impulso)
+                        }
+                        MetricMiniChip("Constância", "${report.consistencyPct}%", nciColors.consciente)
+                        report.avgReactionMs?.let {
+                            MetricMiniChip("Reação", "$it ms", nciColors.consciente)
+                        }
+                        report.avgPrecisionPct?.let {
+                            MetricMiniChip("Precisão", "$it%", nciColors.nciGold)
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PeriodCompareBox(
+                            title = "Acertos × Arrepend.",
+                            leftLabel = "${report.goodDecisionsCount} ok",
+                            rightLabel = "${report.regretDecisionsCount} risco",
+                            modifier = Modifier.weight(1f)
+                        )
+                        PeriodCompareBox(
+                            title = "Escolhas sociais",
+                            leftLabel = "Ag ${report.aggressiveChoices}",
+                            rightLabel = "Ne ${report.neutralChoices} / Co ${report.conciliatoryChoices}",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (report.strongestFunction != null) {
+                        Text(
+                            text = "Ponto forte: ${report.strongestFunction.label} • A melhorar: ${report.weakestFunction.label}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        // Relatório por Faixa Etária
+        item {
+            Text("Relatório por Faixa Etária", style = MaterialTheme.typography.titleMedium)
+        }
+        items(report.byAgeGroup, key = { it.ageGroup.key }) { ag ->
+            val agColor = stateColorFor(ag.state)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, if (ag.attempts > 0) agColor.copy(alpha = 0.4f) else nciColors.borderSubtle)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "${ag.ageGroup.label} — ${ag.ageGroup.phaseTitle}",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Surface(shape = RoundedCornerShape(8.dp), color = agColor.copy(alpha = 0.16f)) {
+                            Text(
+                                text = if (ag.attempts == 0) "Sem dados" else "${ag.state.label} • ${ag.avgScore}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = agColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    if (ag.attempts == 0) {
+                        Text(
+                            "Nenhum registro nessa faixa ainda. Sugestão inicial: ${ag.recommendedActionTitle}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text(
+                            "${ag.trainingsCount} treino(s) e ${ag.gamesCount} jogo(s) • Controle ${ag.avgControl}/100 • Constância ${ag.consistencyPct}%",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ag.avgReactionMs?.let { MetricMiniChip("ms", "$it", nciColors.consciente) }
+                            ag.avgPrecisionPct?.let { MetricMiniChip("Prec.", "$it%", nciColors.nciGold) }
+                            ag.avgImpulsivity?.let { MetricMiniChip("Impulso", "$it", if (it <= 40) nciColors.success else nciColors.impulso) }
+                        }
+                        Text(
+                            "Forte: ${ag.strongestFunction?.shortLabel ?: "-"} • Melhorar: ${ag.weakestFunction?.shortLabel ?: "-"} • Praticar: ${ag.recommendedActionTitle}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = nciColors.nciGold
+                        )
+                    }
                 }
             }
         }
@@ -687,10 +837,12 @@ fun TrainingHistoryView(
     val nciColors = NciThemeTokens.colors
     var selectedFunction by remember { mutableStateOf<NciFunction?>(null) }
     var selectedPeriod by remember { mutableStateOf(HistoryPeriodFilter.ALL) }
+    var selectedSource by remember { mutableStateOf<String?>(null) } // null, "TREINO", "JOGO"
+    var selectedAge by remember { mutableStateOf<AgeGroup?>(null) }
     var trainingSearch by remember { mutableStateOf("") }
     val sdf = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("pt", "BR")) }
 
-    val filtered = remember(records, selectedFunction, selectedPeriod, trainingSearch) {
+    val filtered = remember(records, selectedFunction, selectedPeriod, selectedSource, selectedAge, trainingSearch) {
         val now = System.currentTimeMillis()
         val dayMs = 86_400_000L
         records.filter { rec ->
@@ -700,6 +852,9 @@ fun TrainingHistoryView(
                 NciAnalyzer.functionForTraining(rec.trainingId)
             }
             val fnOk = selectedFunction == null || fn == selectedFunction
+            val src = if (rec.sourceType == "JOGO" || rec.trainingId >= 100) "JOGO" else "TREINO"
+            val srcOk = selectedSource == null || src == selectedSource
+            val ageOk = selectedAge == null || rec.ageGroupKey == selectedAge?.key
             val periodOk = selectedPeriod.days?.let { days ->
                 (now - rec.completedAt) <= days * dayMs
             } ?: true
@@ -707,7 +862,7 @@ fun TrainingHistoryView(
             val code = NciAnalyzer.trainingCode(rec.trainingId).lowercase()
             val q = trainingSearch.trim().lowercase()
             val qOk = q.isEmpty() || title.contains(q) || code.contains(q) || rec.summaryNote.lowercase().contains(q) || rec.metricLabel.lowercase().contains(q)
-            fnOk && periodOk && qOk
+            fnOk && srcOk && ageOk && periodOk && qOk
         }
     }
 
@@ -793,6 +948,30 @@ fun TrainingHistoryView(
                 }
             }
         }
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = selectedSource == "TREINO",
+                    onClick = { selectedSource = if (selectedSource == "TREINO") null else "TREINO" },
+                    label = { Text("Só Treinos") }
+                )
+                FilterChip(
+                    selected = selectedSource == "JOGO",
+                    onClick = { selectedSource = if (selectedSource == "JOGO") null else "JOGO" },
+                    label = { Text("Só Jogos") }
+                )
+                AgeGroup.entries.forEach { ag ->
+                    FilterChip(
+                        selected = selectedAge == ag,
+                        onClick = { selectedAge = if (selectedAge == ag) null else ag },
+                        label = { Text(ag.label) }
+                    )
+                }
+            }
+        }
         if (filtered.isEmpty()) {
             item {
                 Surface(
@@ -829,8 +1008,10 @@ fun TrainingHistoryView(
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            val kind = if (rec.sourceType == "JOGO" || rec.trainingId >= 100) "Jogo" else "Treino"
+                            val agLabel = AgeGroup.fromKey(rec.ageGroupKey).label
                             Text(
-                                text = "${sdf.format(Date(rec.completedAt))} • ${fn.shortLabel}",
+                                text = "${sdf.format(Date(rec.completedAt))} • $kind • $agLabel • ${fn.shortLabel}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -849,10 +1030,14 @@ fun TrainingHistoryView(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             MetricMiniChip("Resposta", NciAnalyzer.responseLabel(rec.responseType), scoreColor)
                             if (rec.reactionMs > 0) MetricMiniChip("ms", "${rec.reactionMs}", nciColors.consciente)
                             if (rec.precisionPct >= 0) MetricMiniChip("Prec.", "${rec.precisionPct}%", nciColors.nciGold)
+                            if (rec.impulsivityScore >= 0) MetricMiniChip("Impulso", "${rec.impulsivityScore}", if (rec.impulsivityScore <= 40) nciColors.success else nciColors.impulso)
                         }
                     }
                 }

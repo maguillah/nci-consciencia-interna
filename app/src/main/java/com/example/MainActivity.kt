@@ -55,6 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.TrainingItem
 import com.example.ui.NciViewModel
+import com.example.ui.screens.AgeOnboardingScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LessonsScreen
 import com.example.ui.screens.PracticeSubTab
@@ -102,6 +103,14 @@ private fun NciAppRoot(vm: NciViewModel) {
     var trainingsSubTab by remember { mutableStateOf(TrainingsSubTab.LIST) }
     var externalOpenTraining by remember { mutableStateOf<TrainingItem?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    if (!state.profile.ageGroupSelected) {
+        AgeOnboardingScreen(
+            initialGroup = state.activeAgeGroup,
+            onConfirmAgeGroup = { group -> vm.setAgeGroup(group) }
+        )
+        return
+    }
 
     LaunchedEffect(Unit) {
         vm.toastEvents.collectLatest { message ->
@@ -238,6 +247,13 @@ private fun NciAppRoot(vm: NciViewModel) {
                                         trainingsSubTab = TrainingsSubTab.HISTORY
                                         currentTab = MainTab.TRAININGS
                                     },
+                                    onOpenGames = {
+                                        trainingsSubTab = TrainingsSubTab.GAMES
+                                        currentTab = MainTab.TRAININGS
+                                    },
+                                    onOpenAgeSettings = {
+                                        currentTab = MainTab.WORK
+                                    },
                                     onLayerTapSound = { vm.sound.playTap() }
                                 )
 
@@ -247,6 +263,7 @@ private fun NciAppRoot(vm: NciViewModel) {
                                 )
 
                                 MainTab.TRAININGS -> TrainingsScreen(
+                                    activeAgeGroup = state.activeAgeGroup,
                                     records = state.trainingRecords,
                                     analysis = state.analysis,
                                     programDays = state.programDays,
@@ -258,6 +275,9 @@ private fun NciAppRoot(vm: NciViewModel) {
                                     onConsumeExternalOpen = { externalOpenTraining = null },
                                     onTrainingResult = { training, result, onImpactReady ->
                                         vm.recordTrainingResult(training, result, onImpactReady)
+                                    },
+                                    onGameResult = { game, result, onImpactReady ->
+                                        vm.recordGameResult(game, result, onImpactReady)
                                     }
                                 )
 
@@ -286,6 +306,8 @@ private fun NciAppRoot(vm: NciViewModel) {
                                 MainTab.WORK -> WorkScreen(
                                     darkThemeEnabled = state.profile.darkThemeEnabled,
                                     soundEnabled = state.profile.soundEnabled,
+                                    activeAgeGroup = state.activeAgeGroup,
+                                    onChangeAgeGroup = { vm.setAgeGroup(it) },
                                     onToggleTheme = { vm.toggleTheme() },
                                     onToggleSound = { vm.toggleSound() },
                                     onCopiedMessage = {

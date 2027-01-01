@@ -73,6 +73,8 @@ fun HomeScreen(
     onOpenDiary: () -> Unit,
     onOpenAnalysis: () -> Unit,
     onOpenHistory: () -> Unit,
+    onOpenGames: () -> Unit = {},
+    onOpenAgeSettings: () -> Unit = {},
     onLayerTapSound: () -> Unit
 ) {
     val nciColors = NciThemeTokens.colors
@@ -105,16 +107,36 @@ fun HomeScreen(
                 verticalAlignment = Alignment.Top
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = nciColors.successContainer
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Gratuito • Offline • Sem login",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = nciColors.success,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = nciColors.successContainer
+                        ) {
+                            Text(
+                                text = "Gratuito • Offline",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = nciColors.success,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(onClick = onOpenAgeSettings)
+                                .testTag("home_age_chip"),
+                            shape = RoundedCornerShape(999.dp),
+                            color = nciColors.nciGoldContainer
+                        ) {
+                            Text(
+                                text = "${state.activeAgeGroup.label}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = nciColors.nciGold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -348,6 +370,20 @@ fun HomeScreen(
                         ) {
                             Text("Histórico (${state.trainingRecords.size})")
                         }
+                    }
+                    Button(
+                        onClick = onOpenGames,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("home_open_games_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = nciColors.conscienteContainer,
+                            contentColor = nciColors.consciente
+                        )
+                    ) {
+                        Text("Jogos práticos — ${state.activeAgeGroup.label} (${state.completedGamesCount} jogados)")
                     }
                 }
             }

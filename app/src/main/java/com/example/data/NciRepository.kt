@@ -73,6 +73,16 @@ class NciRepository(private val dao: NciDao) {
         dao.upsertProfile(current.copy(darkThemeEnabled = !current.darkThemeEnabled))
     }
 
+    suspend fun setAgeGroup(ageGroupKey: String) {
+        val current = dao.getProfileOnce() ?: UserProfileEntity()
+        dao.upsertProfile(
+            current.copy(
+                ageGroupKey = ageGroupKey,
+                ageGroupSelected = true
+            )
+        )
+    }
+
     suspend fun completeLesson(lessonId: Int, alreadyCompleted: Boolean) {
         if (!alreadyCompleted) {
             dao.upsertLessonProgress(
@@ -105,6 +115,12 @@ class NciRepository(private val dao: NciDao) {
         precisionPct: Int,
         respectedDelay: Boolean?,
         summaryNote: String,
+        ageGroupKey: String = "ADULTO",
+        difficultyKey: String = "MEDIO",
+        sourceType: String = "TREINO",
+        impulsivityScore: Int = -1,
+        choiceType: String = "",
+        decisionOutcome: String = "",
         isDailyPractice: Boolean = false
     ): TrainingRecordEntity {
         val entity = TrainingRecordEntity(
@@ -122,7 +138,13 @@ class NciRepository(private val dao: NciDao) {
                 false -> 0
                 null -> -1
             },
-            summaryNote = summaryNote
+            summaryNote = summaryNote,
+            ageGroupKey = ageGroupKey,
+            difficultyKey = difficultyKey,
+            sourceType = sourceType,
+            impulsivityScore = impulsivityScore,
+            choiceType = choiceType,
+            decisionOutcome = decisionOutcome
         )
         dao.insertTrainingRecord(entity)
         awardXpAndActivity(xpAmount = xpEarned, markDailyPractice = isDailyPractice)

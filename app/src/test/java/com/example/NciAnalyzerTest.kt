@@ -83,4 +83,78 @@ class NciAnalyzerTest {
         assertTrue(report.possibleFatigue)
         assertEquals(listOf(23, 24, 25, 26, 27), report.recoveryProtocolIds)
     }
+
+    @Test
+    fun infanciaExcludesHeavySocialAndAdultContent() {
+        val childIds = com.example.data.content.AgeTrainingAdapter.trainingIdsFor(com.example.data.model.AgeGroup.INFANCIA)
+        assertFalse(19 in childIds) // Teste Social pesado
+        assertFalse(6 in childIds)  // Reprogramação agressiva adulta
+        assertFalse(35 in childIds) // Impulso de compra
+        assertTrue(10 in childIds)  // Palito na areia
+        assertTrue(11 in childIds)  // Equilíbrio em um pé
+        assertTrue(4 in childIds)   // Leitura Trava / Flui
+    }
+
+    @Test
+    fun practicalGamesFeedIntoAnalyzerAndAgeGroupReport() {
+        val now = System.currentTimeMillis()
+        val records = listOf(
+            TrainingRecordEntity(
+                trainingId = 101,
+                score = 88,
+                metricLabel = "420 ms • 0 erros",
+                xpEarned = 35,
+                completedAt = now,
+                functionKey = NciFunction.FREIO.key,
+                responseType = "GONOGO_CONTROLE",
+                reactionMs = 420,
+                precisionPct = 90,
+                respectedDelay = 1,
+                ageGroupKey = com.example.data.model.AgeGroup.INFANCIA.key,
+                sourceType = "JOGO",
+                impulsivityScore = 15,
+                choiceType = "CALMA",
+                decisionOutcome = "ACERTO"
+            ),
+            TrainingRecordEntity(
+                trainingId = 117,
+                score = 72,
+                metricLabel = "Conciliadora",
+                xpEarned = 55,
+                completedAt = now - 5000,
+                functionKey = NciFunction.CONTROLE_EMOCIONAL.key,
+                responseType = "CONCILIADORA",
+                reactionMs = 1800,
+                precisionPct = 100,
+                respectedDelay = 1,
+                ageGroupKey = com.example.data.model.AgeGroup.ADULTO.key,
+                sourceType = "JOGO",
+                impulsivityScore = 20,
+                choiceType = "CONCILIADORA",
+                decisionOutcome = "ACERTO"
+            )
+        )
+        val report = NciAnalyzer.analyze(records)
+        assertEquals(2, report.gamesAttempts)
+        assertEquals(0, report.trainingsAttempts)
+        assertEquals(1, report.conciliatoryChoices)
+        assertEquals(2, report.goodDecisionsCount)
+
+        val infanciaReport = report.byAgeGroup.first { it.ageGroup == com.example.data.model.AgeGroup.INFANCIA }
+        val adultoReport = report.byAgeGroup.first { it.ageGroup == com.example.data.model.AgeGroup.ADULTO }
+        assertEquals(1, infanciaReport.gamesCount)
+        assertEquals(420, infanciaReport.avgReactionMs)
+        assertEquals(1, adultoReport.gamesCount)
+        assertEquals(72, adultoReport.avgScore)
+        assertEquals("GI-1", NciAnalyzer.trainingCode(101))
+    }
+
+    @Test
+    fun allThreeAgeGroupsHaveAllSixPracticalGameCategories() {
+        val repo = com.example.data.content.PracticalGamesRepository
+        com.example.data.model.AgeGroup.entries.forEach { age ->
+            val cats = repo.gamesFor(age).map { it.category }.toSet()
+            assertEquals(com.example.data.model.PracticalGameCategory.entries.toSet(), cats)
+        }
+    }
 }
