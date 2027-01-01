@@ -1,0 +1,6 @@
+{
+  "name": "NCI - Consciência Interna",
+  "description": "Aplicativo gratuito e offline do método Núcleo de Consciência Interna (NCI), teoria de Carlos César Gabriel dos Santos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

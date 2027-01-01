@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">NCI</string>
+    <string name="app_full_name">NCI — Núcleo de Consciência Interna</string>
+    <string name="author_name">Carlos César Gabriel dos Santos</string>
+    <string name="theory_disclaimer">Teoria e método autoral de Carlos César Gabriel dos Santos. Não constitui ciência comprovada nem tratamento médico.</string>
+    <string name="offline_badge">100% Gratuito • Offline • Sem login</string>
+</resources>
