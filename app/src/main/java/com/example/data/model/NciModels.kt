@@ -130,3 +130,124 @@ data class DivergenceItem(
     val detail: String,
     val note: String
 )
+
+enum class NciFunction(val key: String, val label: String, val shortLabel: String) {
+    FREIO("FREIO", "Freio Interno", "Freio"),
+    CORAGEM("CORAGEM", "Coragem no Medo", "Coragem"),
+    CORPO("CORPO", "Leitura do Corpo", "Corpo"),
+    CORRECAO("CORRECAO", "Correção de Decisão", "Correção"),
+    CONTROLE_EMOCIONAL("CONTROLE_EMOCIONAL", "Controle Emocional", "Emocional");
+
+    companion object {
+        fun fromKey(key: String): NciFunction =
+            entries.firstOrNull { it.key == key } ?: CONTROLE_EMOCIONAL
+    }
+}
+
+enum class NciStateLevel(
+    val label: String,
+    val scaleCode: String,
+    val summary: String,
+    val rank: Int
+) {
+    SEM_DADOS(
+        label = "Sem dados",
+        scaleCode = "NCI-?",
+        summary = "Faça seu primeiro treino para medir seu estado real pelo desempenho.",
+        rank = 0
+    ),
+    FRACO(
+        label = "Fraco",
+        scaleCode = "NCI-0 / NCI-1",
+        summary = "O impulso manda: reação rápida demais, delay não segurado, resposta agressiva ou recompensa imediata.",
+        rank = 1
+    ),
+    IRREGULAR(
+        label = "Irregular",
+        scaleCode = "NCI-2",
+        summary = "O NCI aparece às vezes e some outras: resultado bom num dia e ruim no outro, sinal de fadiga ou falta de constância.",
+        rank = 2
+    ),
+    CONTROLADO(
+        label = "Controlado",
+        scaleCode = "NCI-3",
+        summary = "O freio funciona na maioria das situações: delay respeitado, respostas conciliadoras e recompensa adiada.",
+        rank = 3
+    ),
+    FORTE(
+        label = "Forte",
+        scaleCode = "NCI-4",
+        summary = "O NCI age rápido e certo, quase sem esforço: precisão alta, reação no tempo certo e constância.",
+        rank = 4
+    ),
+    PERFEICAO(
+        label = "Perfeição",
+        scaleCode = "NCI-5",
+        summary = "Impulso, NCI e consciente trabalhando juntos, sem conflito, percepção imediata do sinal do corpo e decisão com clareza.",
+        rank = 5
+    )
+}
+
+enum class HistoryPeriodFilter(val label: String, val days: Int?) {
+    TODAY("Hoje", 1),
+    WEEK("7 dias", 7),
+    MONTH("30 dias", 30),
+    ALL("Tudo", null)
+}
+
+data class TrainingResultData(
+    val score: Int,
+    val metricLabel: String,
+    val responseType: String,
+    val summaryNote: String,
+    val reactionMs: Int = -1,
+    val precisionPct: Int = -1,
+    val respectedDelay: Boolean? = null,
+    val xpOverride: Int? = null
+)
+
+data class FunctionAnalysis(
+    val function: NciFunction,
+    val attempts: Int,
+    val avgScore: Int,
+    val stdDev: Float,
+    val state: NciStateLevel,
+    val lastResponseNote: String?
+)
+
+data class PeriodScorePoint(
+    val label: String,
+    val avgScore: Int,
+    val attempts: Int
+)
+
+data class NciAnalysisReport(
+    val totalAttempts: Int,
+    val overallScore: Int,
+    val overallStdDev: Float,
+    val overallState: NciStateLevel,
+    val byFunction: List<FunctionAnalysis>,
+    val weakestFunction: NciFunction,
+    val recommendedTrainingId: Int,
+    val recommendedReason: String,
+    val missingForNextLevel: String,
+    val nextLevel: NciStateLevel?,
+    val possibleFatigue: Boolean,
+    val fatigueReason: String,
+    val recoveryProtocolIds: List<Int>,
+    val recent7Avg: Int?,
+    val previous7Avg: Int?,
+    val dailyStatePoints: List<PeriodScorePoint>,
+    val weeklyStatePoints: List<PeriodScorePoint>
+)
+
+data class LastTrainingImpact(
+    val training: TrainingItem,
+    val result: TrainingResultData,
+    val previousOverallState: NciStateLevel,
+    val newOverallState: NciStateLevel,
+    val previousFunctionScore: Int?,
+    val newFunctionScore: Int,
+    val function: NciFunction,
+    val completedAtMs: Long
+)

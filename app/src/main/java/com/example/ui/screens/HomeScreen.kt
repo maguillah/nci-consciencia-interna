@@ -71,6 +71,8 @@ fun HomeScreen(
     onOpenProgram30: () -> Unit,
     onOpenScale: () -> Unit,
     onOpenDiary: () -> Unit,
+    onOpenAnalysis: () -> Unit,
+    onOpenHistory: () -> Unit,
     onLayerTapSound: () -> Unit
 ) {
     val nciColors = NciThemeTokens.colors
@@ -255,6 +257,97 @@ fun HomeScreen(
                             color = nciColors.success,
                             modifier = Modifier.weight(1f)
                         )
+                    }
+                }
+            }
+        }
+
+        // Estado Real do NCI (baseado no desempenho real dos treinos, NÃO em XP)
+        item {
+            val report = state.analysis
+            val stateAccent = stateColorFor(report.overallState)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_nci_state_card"),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, stateAccent.copy(alpha = 0.45f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "ESTADO REAL DO NCI • ${report.overallState.scaleCode}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = stateAccent
+                            )
+                            Text(
+                                text = if (report.totalAttempts == 0) {
+                                    "Sem treinos avaliados ainda"
+                                } else {
+                                    "${report.overallState.label} (${report.overallScore}/100)"
+                                },
+                                style = MaterialTheme.typography.titleLarge,
+                                color = stateAccent
+                            )
+                        }
+                        if (report.possibleFatigue) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = nciColors.impulsoContainer
+                            ) {
+                                Text(
+                                    text = "Possível fadiga",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = nciColors.impulso,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                    FiveLevelScaleBar(currentState = report.overallState)
+                    Text(
+                        text = "Definido pelo desempenho real nos treinos registrados (nunca só por XP).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onOpenAnalysis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("home_open_analysis_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = nciColors.nciGold)
+                        ) {
+                            Text("Ver análise", color = MaterialTheme.colorScheme.onPrimary)
+                        }
+                        Button(
+                            onClick = onOpenHistory,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("home_open_history_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            )
+                        ) {
+                            Text("Histórico (${state.trainingRecords.size})")
+                        }
                     }
                 }
             }

@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.SoundManager
+import com.example.data.NciAnalyzer
 import com.example.data.NciRepository
 import com.example.data.content.LessonsRepository
 import com.example.data.content.SimulationsRepository
@@ -17,7 +18,10 @@ import com.example.data.db.ScaleAssessmentEntity
 import com.example.data.db.SimulationRecordEntity
 import com.example.data.db.TrainingRecordEntity
 import com.example.data.db.UserProfileEntity
+import com.example.data.model.LastTrainingImpact
+import com.example.data.model.NciAnalysisReport
 import com.example.data.model.TrainingItem
+import com.example.data.model.TrainingResultData
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -45,7 +49,8 @@ data class NciUiState(
     val scaleAssessments: List<ScaleAssessmentEntity> = emptyList(),
     val diaryEntries: List<DiaryEntryEntity> = emptyList(),
     val sevenDayChart: List<DayBarData> = emptyList(),
-    val dailyPractice: TrainingItem = TrainingsRepository.all.first()
+    val dailyPractice: TrainingItem = TrainingsRepository.all.first(),
+    val analysis: NciAnalysisReport = NciAnalyzer.analyze(emptyList())
 ) {
     val level: Int get() = (profile.totalXp / 200) + 1
     val levelTitle: String
@@ -134,6 +139,7 @@ class NciViewModel(application: Application) : AndroidViewModel(application) {
                 xp = xpByDate[key]?.xp ?: 0
             )
         }
+        val report = NciAnalyzer.analyze(core.trainings)
         NciUiState(
             profile = core.profile,
             completedLessonIds = core.lessons.filter { it.completed }.map { it.lessonId }.toSet(),
@@ -143,7 +149,8 @@ class NciViewModel(application: Application) : AndroidViewModel(application) {
             scaleAssessments = extra.scale,
             diaryEntries = extra.diary,
             sevenDayChart = chart,
-            dailyPractice = dailyTraining
+            dailyPractice = dailyTraining,
+            analysis = report
         )
     }.stateIn(
         scope = viewModelScope,
@@ -177,19 +184,53 @@ class NciViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun recordTraining(training: TrainingItem, score: Int, metricLabel: String, xpOverride: Int? = null) {
-        val xp = xpOverride ?: training.xpReward
+    fun recordTrainingResult(
+        training: TrainingItem,
+        result: TrainingResultData,
+        onImpactReady: (LastTrainingImpact) -> Unit = {}
+    ) {
+        val xp = result.xpOverride ?: training.xpReward
+        val function = NciAnalyzer.functionForTraining(training.id)
+        val beforeRecords = uiState.value.trainingRecords
+        val beforeReport = NciAnalyzer.analyze(beforeRecords)
+        val prevFnMeta = beforeReport.byFunction.firstOrNull { it.function == function }
+        val prevFnScore = if (prevFnMeta != null && prevFnMeta.attempts > 0) prevFnMeta.avgScore else null
+
         viewModelScope.launch {
-            repo.recordTrainingCompletion(
+            val savedEntity = repo.recordTrainingCompletion(
                 trainingId = training.id,
-                score = score,
-                metricLabel = metricLabel,
+                score = result.score.coerceIn(0, 100),
+                metricLabel = result.metricLabel,
                 xpEarned = xp,
+                functionKey = function.key,
+                responseType = result.responseType,
+                reactionMs = result.reactionMs,
+                precisionPct = result.precisionPct,
+                respectedDelay = result.respectedDelay,
+                summaryNote = result.summaryNote,
                 isDailyPractice = training.id == dailyTraining.id
             )
-            sound.playSuccess()
+            val afterReport = NciAnalyzer.analyze(listOf(savedEntity) + beforeRecords)
+            val newFnScore = afterReport.byFunction.first { it.function == function }.avgScore
+
+            val impact = LastTrainingImpact(
+                training = training,
+                result = result,
+                previousOverallState = beforeReport.overallState,
+                newOverallState = afterReport.overallState,
+                previousFunctionScore = prevFnScore,
+                newFunctionScore = newFnScore,
+                function = function,
+                completedAtMs = savedEntity.completedAt
+            )
+            onImpactReady(impact)
+            if (result.score >= 65) {
+                sound.playSuccess()
+            } else {
+                sound.playWarning()
+            }
             sound.vibrateLight()
-            _toastEvents.tryEmit("Treino concluído • +$xp XP")
+            _toastEvents.tryEmit("Resultado salvo: ${afterReport.overallState.label} • +$xp XP")
         }
     }
 

@@ -29,7 +29,13 @@ data class TrainingRecordEntity(
     val score: Int,
     val metricLabel: String,
     val xpEarned: Int,
-    val completedAt: Long = System.currentTimeMillis()
+    val completedAt: Long = System.currentTimeMillis(),
+    val functionKey: String = "CONTROLE_EMOCIONAL",
+    val responseType: String = "CALIBRADO",
+    val reactionMs: Int = -1,
+    val precisionPct: Int = -1,
+    val respectedDelay: Int = -1, // -1=N/A, 0=Não, 1=Sim
+    val summaryNote: String = ""
 )
 
 @Entity(tableName = "simulation_records")

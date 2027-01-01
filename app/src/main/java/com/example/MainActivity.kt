@@ -60,6 +60,7 @@ import com.example.ui.screens.LessonsScreen
 import com.example.ui.screens.PracticeSubTab
 import com.example.ui.screens.SimulationsSuiteScreen
 import com.example.ui.screens.TrainingsScreen
+import com.example.ui.screens.TrainingsSubTab
 import com.example.ui.screens.WorkScreen
 import com.example.ui.theme.NciTheme
 import com.example.ui.theme.NciThemeTokens
@@ -98,6 +99,7 @@ private fun NciAppRoot(vm: NciViewModel) {
     val nciColors = NciThemeTokens.colors
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
     var activeSubTab by remember { mutableStateOf(PracticeSubTab.SIMULATIONS) }
+    var trainingsSubTab by remember { mutableStateOf(TrainingsSubTab.LIST) }
     var externalOpenTraining by remember { mutableStateOf<TrainingItem?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -228,6 +230,14 @@ private fun NciAppRoot(vm: NciViewModel) {
                                         activeSubTab = PracticeSubTab.DIARY
                                         currentTab = MainTab.SIMULATE
                                     },
+                                    onOpenAnalysis = {
+                                        trainingsSubTab = TrainingsSubTab.ANALYSIS
+                                        currentTab = MainTab.TRAININGS
+                                    },
+                                    onOpenHistory = {
+                                        trainingsSubTab = TrainingsSubTab.HISTORY
+                                        currentTab = MainTab.TRAININGS
+                                    },
                                     onLayerTapSound = { vm.sound.playTap() }
                                 )
 
@@ -238,12 +248,16 @@ private fun NciAppRoot(vm: NciViewModel) {
 
                                 MainTab.TRAININGS -> TrainingsScreen(
                                     records = state.trainingRecords,
+                                    analysis = state.analysis,
+                                    programDays = state.programDays,
                                     currentStreak = state.profile.currentStreak,
                                     sound = vm.sound,
+                                    activeSubTab = trainingsSubTab,
+                                    onSubTabChange = { trainingsSubTab = it },
                                     externalOpenTraining = externalOpenTraining,
                                     onConsumeExternalOpen = { externalOpenTraining = null },
-                                    onTrainingCompleted = { training, score, metric, xpOverride ->
-                                        vm.recordTraining(training, score, metric, xpOverride)
+                                    onTrainingResult = { training, result, onImpactReady ->
+                                        vm.recordTrainingResult(training, result, onImpactReady)
                                     }
                                 )
 

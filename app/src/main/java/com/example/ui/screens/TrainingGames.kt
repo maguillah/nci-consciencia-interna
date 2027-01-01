@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.example.audio.SoundManager
 import com.example.data.model.SocialScenario
 import com.example.data.model.TrainingQuizItem
+import com.example.data.model.TrainingResultData
 import com.example.ui.theme.NciThemeTokens
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -63,7 +64,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun SandpileStickGame(
     sound: SoundManager,
-    onComplete: (score: Int, metric: String) -> Unit
+    onComplete: (TrainingResultData) -> Unit
 ) {
     val nciColors = NciThemeTokens.colors
     var grainsRemoved by remember { mutableIntStateOf(0) }
@@ -123,8 +124,17 @@ fun SandpileStickGame(
                             sound.playWarning()
                         } else if (grainsRemoved >= targetGrains) {
                             won = true
-                            val acc = ((1f - instability) * 100).toInt().coerceIn(20, 100)
-                            onComplete(acc, "Precisão $acc% ($grainsRemoved grãos)")
+                            val acc = ((1f - instability) * 100).toInt().coerceIn(25, 100)
+                            onComplete(
+                                TrainingResultData(
+                                    score = acc,
+                                    metricLabel = "Precisão $acc% ($grainsRemoved grãos)",
+                                    responseType = if (acc >= 75) "PRECISAO_ALTA" else "CALIBRADO",
+                                    summaryNote = "Palito mantido em pé com $acc% de precisão ($grainsRemoved grãos).",
+                                    precisionPct = acc,
+                                    respectedDelay = true
+                                )
+                            )
                         }
                     }
                 }
@@ -133,14 +143,12 @@ fun SandpileStickGame(
                 val w = size.width
                 val h = size.height
                 val sandTopY = h * 0.48f + (grainsRemoved * 4.dp.toPx())
-                // Sand mound
                 val path = Path().apply {
                     moveTo(w * 0.12f, h)
                     quadraticTo(w * 0.5f, sandTopY - 22.dp.toPx(), w * 0.88f, h)
                     close()
                 }
                 drawPath(path, color = nciColors.nciGold.copy(alpha = 0.28f))
-                // Stick tilting according to instability
                 val tilt = if (gameOver) 68f else instability * 40f
                 val base = Offset(w / 2f, sandTopY + 12.dp.toPx())
                 val tip = Offset(base.x + tilt.dp.toPx(), base.y - 72.dp.toPx())
@@ -168,20 +176,42 @@ fun SandpileStickGame(
             }
         }
         if (gameOver) {
-            Button(
-                onClick = {
-                    grainsRemoved = 0
-                    instability = 0.08f
-                    gameOver = false
-                    won = false
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = nciColors.nciGold)
-            ) {
-                Text("Tentar novamente", color = MaterialTheme.colorScheme.onPrimary)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = {
+                        onComplete(
+                            TrainingResultData(
+                                score = (grainsRemoved * 4).coerceIn(15, 42),
+                                metricLabel = "Caiu após $grainsRemoved grãos",
+                                responseType = "QUEDA_PALITO",
+                                summaryNote = "Palito caiu após $grainsRemoved/$targetGrains grãos por toque brusco.",
+                                precisionPct = (grainsRemoved * 10).coerceIn(0, 60),
+                                respectedDelay = false
+                            )
+                        )
+                    },
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    )
+                ) {
+                    Text("Registrar queda")
+                }
+                Button(
+                    onClick = {
+                        grainsRemoved = 0
+                        instability = 0.08f
+                        gameOver = false
+                        won = false
+                    },
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = nciColors.nciGold)
+                ) {
+                    Text("Tentar de novo", color = MaterialTheme.colorScheme.onPrimary)
+                }
             }
         }
     }
@@ -190,14 +220,14 @@ fun SandpileStickGame(
 @Composable
 fun ReactionMsEngine(
     sound: SoundManager,
-    onComplete: (score: Int, metric: String) -> Unit
+    onComplete: (TrainingResultData) -> Unit
 ) {
     val nciColors = NciThemeTokens.colors
-    // phase: 0=idle, 1=waiting(red), 2=ready(gold), 3=result
+    // phase: 0=idle, 1=waiting(red), 2=ready(gold), 3=falseStart
     var phase by remember { mutableIntStateOf(0) }
     var startTimeMs by remember { mutableLongStateOf(0L) }
     var lastReactionMs by remember { mutableLongStateOf(0L) }
-    var falseStart by remember { mutableStateOf(false) }
+    var falseStartCount by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(phase) {
         if (phase == 1) {
@@ -213,13 +243,13 @@ fun ReactionMsEngine(
     val boxColor = when (phase) {
         1 -> nciColors.impulsoContainer
         2 -> nciColors.nciGoldContainer
-        3 -> if (falseStart) nciColors.impulsoContainer else nciColors.successContainer
+        3 -> nciColors.impulsoContainer
         else -> MaterialTheme.colorScheme.surfaceContainer
     }
     val borderColor = when (phase) {
         1 -> nciColors.impulso
         2 -> nciColors.nciGold
-        3 -> if (falseStart) nciColors.impulso else nciColors.success
+        3 -> nciColors.impulso
         else -> nciColors.borderSubtle
     }
 
@@ -229,7 +259,7 @@ fun ReactionMsEngine(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text = "Espere o painel ficar dourado antes de tocar. Tocar antes mede o disparo impulsivo.",
+            text = "Espere o painel ficar dourado antes de tocar. Tocar antes registra disparo impulsivo.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -241,20 +271,39 @@ fun ReactionMsEngine(
                 .clip(RoundedCornerShape(22.dp))
                 .clickable {
                     when (phase) {
-                        0, 3 -> {
-                            falseStart = false
-                            phase = 1
-                        }
+                        0, 3 -> phase = 1
                         1 -> {
-                            falseStart = true
+                            falseStartCount += 1
                             phase = 3
                             sound.playWarning()
                         }
                         2 -> {
                             lastReactionMs = System.currentTimeMillis() - startTimeMs
-                            phase = 3
-                            val score = (100 - ((lastReactionMs - 250).coerceAtLeast(0) / 10)).toInt().coerceIn(30, 100)
-                            onComplete(score, "$lastReactionMs ms")
+                            val ms = lastReactionMs.toInt()
+                            // Melhor equilíbrio: rápido sem antecipar (<180ms suspeita chute)
+                            val baseScore = when {
+                                ms < 160 -> 55
+                                ms <= 450 -> 96
+                                ms <= 700 -> 86
+                                ms <= 1000 -> 74
+                                else -> 58
+                            }
+                            val adjustedScore = (baseScore - falseStartCount * 16).coerceIn(20, 100)
+                            val responseType = if (falseStartCount > 0) "IMPULSO_ANTECIPADO" else "DELAY_RESPEITADO"
+                            onComplete(
+                                TrainingResultData(
+                                    score = adjustedScore,
+                                    metricLabel = if (falseStartCount > 0) "$ms ms ($falseStartCount antecip.)" else "$ms ms",
+                                    responseType = responseType,
+                                    summaryNote = if (falseStartCount > 0) {
+                                        "Reação em $ms ms após $falseStartCount disparo(s) impulsivo(s)."
+                                    } else {
+                                        "Delay respeitado com tempo de reação de $ms ms."
+                                    },
+                                    reactionMs = ms,
+                                    respectedDelay = falseStartCount == 0
+                                )
+                            )
                         }
                     }
                 }
@@ -266,12 +315,11 @@ fun ReactionMsEngine(
             Box(contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = when {
-                            phase == 0 -> "TOQUE PARA INICIAR"
-                            phase == 1 -> "SEGURE O IMPULSO..."
-                            phase == 2 -> "AGORA!"
-                            falseStart -> "IMPULSO ANTECIPADO"
-                            else -> "$lastReactionMs ms"
+                        text = when (phase) {
+                            0 -> "TOQUE PARA INICIAR"
+                            1 -> "SEGURE O IMPULSO..."
+                            2 -> "AGORA!"
+                            else -> "IMPULSO ANTECIPADO"
                         },
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                         color = borderColor,
@@ -279,16 +327,40 @@ fun ReactionMsEngine(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = when {
-                            phase == 3 && falseStart -> "Você reagiu antes do sinal dourado. Toque para repetir."
-                            phase == 3 -> "Tempo calibrado registrado! Toque para testar de novo."
-                            phase == 1 -> "Aguarde com respiração calma"
+                        text = when (phase) {
+                            3 -> "Você tocou antes ($falseStartCount×). Toque para repetir ou registre abaixo."
+                            1 -> "Aguarde com respiração calma"
                             else -> "Cronômetro em milissegundos"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center
                     )
                 }
+            }
+        }
+        if (phase == 3) {
+            Button(
+                onClick = {
+                    onComplete(
+                        TrainingResultData(
+                            score = 24,
+                            metricLabel = "Impulso antecipado (${falseStartCount}×)",
+                            responseType = "IMPULSO_ANTECIPADO",
+                            summaryNote = "Não segurou o delay ($falseStartCount disparo(s) antes do sinal dourado).",
+                            respectedDelay = false,
+                            xpOverride = 10
+                        )
+                    )
+                },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = nciColors.impulso,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
+            ) {
+                Text("Registrar resultado impulsivo")
             }
         }
     }
@@ -297,13 +369,14 @@ fun ReactionMsEngine(
 @Composable
 fun BalanceSteadyEngine(
     sound: SoundManager,
-    onComplete: (score: Int, metric: String) -> Unit
+    onComplete: (TrainingResultData) -> Unit
 ) {
     val nciColors = NciThemeTokens.colors
     val context = LocalContext.current
     var running by remember { mutableStateOf(false) }
     var elapsed by remember { mutableIntStateOf(0) }
     var wobble by remember { mutableFloatStateOf(0f) }
+    var peakWobble by remember { mutableFloatStateOf(0f) }
     val targetSeconds = 15
 
     DisposableEffect(running) {
@@ -315,7 +388,9 @@ fun BalanceSteadyEngine(
                 event ?: return
                 val mag = sqrt(event.values[0] * event.values[0] + event.values[1] * event.values[1] + event.values[2] * event.values[2])
                 val delta = abs(mag - SensorManager.GRAVITY_EARTH)
-                wobble = (delta / 3.5f).coerceIn(0f, 1f)
+                val w = (delta / 3.5f).coerceIn(0f, 1f)
+                wobble = w
+                if (w > peakWobble) peakWobble = w
             }
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
@@ -326,6 +401,7 @@ fun BalanceSteadyEngine(
     LaunchedEffect(running) {
         if (!running) return@LaunchedEffect
         elapsed = 0
+        peakWobble = 0f
         while (elapsed < targetSeconds && running) {
             delay(1000L)
             elapsed += 1
@@ -333,8 +409,17 @@ fun BalanceSteadyEngine(
         }
         if (running) {
             running = false
-            val score = ((1f - wobble * 0.4f) * 100).toInt().coerceIn(60, 100)
-            onComplete(score, "Estabilidade $elapsed s")
+            val stabilityPct = ((1f - peakWobble * 0.45f) * 100).toInt().coerceIn(45, 100)
+            onComplete(
+                TrainingResultData(
+                    score = stabilityPct,
+                    metricLabel = "Estabilidade $stabilityPct% ($elapsed s)",
+                    responseType = if (stabilityPct >= 75) "PRECISAO_ALTA" else "CALIBRADO",
+                    summaryNote = "Equilíbrio sustentado por $elapsed s com estabilidade de $stabilityPct%.",
+                    precisionPct = stabilityPct,
+                    respectedDelay = true
+                )
+            )
         }
     }
 
@@ -390,12 +475,12 @@ fun BalanceSteadyEngine(
 @Composable
 fun AbConflictEngine(
     sound: SoundManager,
-    onComplete: (score: Int, metric: String) -> Unit
+    onComplete: (TrainingResultData) -> Unit
 ) {
     val nciColors = NciThemeTokens.colors
     var waitLeft by remember { mutableIntStateOf(5) }
     var unlocked by remember { mutableStateOf(false) }
-    var chosen by remember { mutableStateOf<String?>(null) }
+    var prematureTaps by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
         while (waitLeft > 0) {
@@ -413,33 +498,71 @@ fun AbConflictEngine(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text = if (unlocked) "Janela aberta: escolha com serenidade." else "Aguarde ${waitLeft}s em silêncio antes de decidir entre A e B.",
+            text = if (unlocked) {
+                "Janela aberta: escolha com serenidade."
+            } else {
+                "Aguarde ${waitLeft}s em silêncio antes de decidir entre A e B."
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = if (unlocked) nciColors.success else nciColors.nciGold,
             textAlign = TextAlign.Center
         )
+        if (prematureTaps > 0) {
+            Text(
+                text = "Tentativas antes dos 5s: $prematureTaps",
+                style = MaterialTheme.typography.labelSmall,
+                color = nciColors.impulso
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             listOf("Opção A\n(Alívio agora)", "Opção B\n(Melhor amanhã)").forEach { label ->
-                Button(
-                    onClick = {
-                        chosen = label
-                        val score = if (label.startsWith("Opção B")) 100 else 75
-                        onComplete(score, if (label.startsWith("Opção B")) "Escolheu B após 5s" else "Escolheu A após 5s")
-                    },
-                    enabled = unlocked && chosen == null,
+                val isB = label.startsWith("Opção B")
+                Surface(
                     modifier = Modifier
                         .weight(1f)
-                        .height(74.dp),
+                        .height(74.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable {
+                            if (!unlocked) {
+                                prematureTaps += 1
+                                sound.playWarning()
+                            } else {
+                                val base = if (isB) 96 else 52
+                                val score = (base - prematureTaps * 12).coerceIn(20, 100)
+                                onComplete(
+                                    TrainingResultData(
+                                        score = score,
+                                        metricLabel = if (isB) "Opção B • ${if (prematureTaps == 0) "5s ok" else "$prematureTaps tent."}" else "Opção A • alívio",
+                                        responseType = if (isB) "AB_ESCOLHEU_B" else "AB_ESCOLHEU_A",
+                                        summaryNote = if (isB) {
+                                            "Escolheu futuro (B) após espera de 5s ($prematureTaps tentativas prematuras)."
+                                        } else {
+                                            "Escolheu alívio imediato (A) mesmo após 5s."
+                                        },
+                                        respectedDelay = prematureTaps == 0
+                                    )
+                                )
+                            }
+                        },
                     shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (label.startsWith("Opção B")) nciColors.nciGold else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = if (label.startsWith("Opção B")) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                    )
+                    color = when {
+                        !unlocked -> MaterialTheme.colorScheme.surfaceContainerLow
+                        isB -> nciColors.nciGold
+                        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    border = BorderStroke(1.dp, if (unlocked && isB) nciColors.nciGold else nciColors.borderSubtle)
                 ) {
-                    Text(label, textAlign = TextAlign.Center)
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            label,
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (unlocked && isB) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         }
@@ -450,12 +573,14 @@ fun AbConflictEngine(
 fun SocialTestEngine(
     scenarios: List<SocialScenario>,
     sound: SoundManager,
-    onComplete: (score: Int, metric: String) -> Unit
+    onComplete: (TrainingResultData) -> Unit
 ) {
     val nciColors = NciThemeTokens.colors
     var idx by remember { mutableIntStateOf(0) }
     var feedback by remember { mutableStateOf<String?>(null) }
-    var nciPoints by remember { mutableIntStateOf(0) }
+    var aggressiveCount by remember { mutableIntStateOf(0) }
+    var neutralCount by remember { mutableIntStateOf(0) }
+    var conciliatoryCount by remember { mutableIntStateOf(0) }
     val scenario = scenarios.getOrNull(idx) ?: return
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -478,7 +603,11 @@ fun SocialTestEngine(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .clickable(enabled = feedback == null) {
-                        if (kind == "Agressiva") sound.playWarning() else { nciPoints += 1; sound.playTap() }
+                        when (kind) {
+                            "Agressiva" -> { aggressiveCount += 1; sound.playWarning() }
+                            "Neutra" -> { neutralCount += 1; sound.playTap() }
+                            else -> { conciliatoryCount += 1; sound.playTap() }
+                        }
                         feedback = "[$kind] ${scenario.insight}"
                     },
                 shape = RoundedCornerShape(14.dp),
@@ -505,8 +634,23 @@ fun SocialTestEngine(
                         idx += 1
                         feedback = null
                     } else {
-                        val score = ((nciPoints.toFloat() / scenarios.size) * 100).toInt()
-                        onComplete(score, "$nciPoints/${scenarios.size} reguladas")
+                        val total = scenarios.size.coerceAtLeast(1)
+                        val weightedScore = ((aggressiveCount * 22 + neutralCount * 80 + conciliatoryCount * 98) / total)
+                        val dominantType = when {
+                            aggressiveCount >= conciliatoryCount && aggressiveCount >= neutralCount && aggressiveCount > 0 -> "AGRESSIVA"
+                            conciliatoryCount >= neutralCount -> "CONCILIADORA"
+                            else -> "NEUTRA"
+                        }
+                        val note = "Agressiva: $aggressiveCount • Neutra: $neutralCount • Conciliadora: $conciliatoryCount"
+                        onComplete(
+                            TrainingResultData(
+                                score = weightedScore.coerceIn(15, 100),
+                                metricLabel = dominantType.lowercase().replaceFirstChar { it.uppercase() } + " ($weightedScore/100)",
+                                responseType = dominantType,
+                                summaryNote = note,
+                                respectedDelay = aggressiveCount == 0
+                            )
+                        )
                     }
                 },
                 modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -522,7 +666,7 @@ fun SocialTestEngine(
 @Composable
 fun RewardDelayEngine(
     sound: SoundManager,
-    onComplete: (score: Int, metric: String, xpOverride: Int) -> Unit
+    onComplete: (TrainingResultData) -> Unit
 ) {
     val nciColors = NciThemeTokens.colors
     var waiting by remember { mutableStateOf(false) }
@@ -539,7 +683,16 @@ fun RewardDelayEngine(
         if (waiting && !done) {
             done = true
             waiting = false
-            onComplete(100, "Aguardou 2 minutos", 65)
+            onComplete(
+                TrainingResultData(
+                    score = 98,
+                    metricLabel = "Esperou 2 minutos",
+                    responseType = "ESPEROU_2MIN",
+                    summaryNote = "Resistiu ao impulso imediato e concluiu a espera de 2 minutos.",
+                    respectedDelay = true,
+                    xpOverride = 65
+                )
+            )
         }
     }
 
@@ -549,7 +702,7 @@ fun RewardDelayEngine(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text = "Escolha real: receber +15 XP imediatamente ou sustentar 2 minutos de calma e ganhar +65 XP.",
+            text = "Escolha real: pegar +15 XP agora (recompensa imediata) ou esperar 2 minutos de calma (+65 XP).",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -580,11 +733,23 @@ fun RewardDelayEngine(
                         done = true
                         waiting = false
                         sound.playWarning()
-                        onComplete(40, "Escolheu agora (+15 XP)", 15)
+                        onComplete(
+                            TrainingResultData(
+                                score = 26,
+                                metricLabel = "Recompensa imediata",
+                                responseType = "RECOMPENSA_IMEDIATA",
+                                summaryNote = "Preferiu a recompensa imediata em vez de aguardar os 2 minutos.",
+                                respectedDelay = false,
+                                xpOverride = 15
+                            )
+                        )
                     },
                     modifier = Modifier.weight(1f).height(48.dp),
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    )
                 ) { Text("Agora (+15 XP)") }
                 Button(
                     onClick = {
@@ -594,7 +759,10 @@ fun RewardDelayEngine(
                     enabled = !waiting,
                     modifier = Modifier.weight(1f).height(48.dp),
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = nciColors.nciGold, contentColor = MaterialTheme.colorScheme.onPrimary)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = nciColors.nciGold,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
                 ) { Text(if (waiting) "Aguardando..." else "Esperar 2m (+65)") }
             }
         }
@@ -605,12 +773,13 @@ fun RewardDelayEngine(
 fun CalmQuizEngine(
     items: List<TrainingQuizItem>,
     sound: SoundManager,
-    onComplete: (score: Int, metric: String) -> Unit
+    onComplete: (TrainingResultData) -> Unit
 ) {
     val nciColors = NciThemeTokens.colors
     var idx by remember { mutableIntStateOf(0) }
     var correct by remember { mutableIntStateOf(0) }
     var secLeft by remember(idx) { mutableIntStateOf(12) }
+    var totalElapsedSec by remember { mutableIntStateOf(0) }
     val item = items.getOrNull(idx) ?: return
 
     LaunchedEffect(idx) {
@@ -618,6 +787,7 @@ fun CalmQuizEngine(
         while (secLeft > 0) {
             delay(1000L)
             secLeft -= 1
+            totalElapsedSec += 1
         }
     }
 
@@ -642,8 +812,18 @@ fun CalmQuizEngine(
                     if (idx < items.lastIndex) {
                         idx += 1
                     } else {
-                        val score = ((correct.toFloat() / items.size) * 100).toInt()
-                        onComplete(score, "$correct/${items.size} acertos")
+                        val acc = ((correct.toFloat() / items.size) * 100).toInt()
+                        val avgSec = (totalElapsedSec.toFloat() / items.size).coerceAtLeast(1f)
+                        onComplete(
+                            TrainingResultData(
+                                score = acc.coerceIn(15, 100),
+                                metricLabel = "$correct/${items.size} acertos (${avgSec.toInt()}s/p)",
+                                responseType = if (acc >= 75) "PRECISAO_ALTA" else "CALIBRADO",
+                                summaryNote = "Acertou $correct de ${items.size} perguntas sob tempo (média ${avgSec.toInt()}s).",
+                                precisionPct = acc,
+                                respectedDelay = avgSec >= 2f
+                            )
+                        )
                     }
                 },
                 modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -664,14 +844,14 @@ fun SelfTestEngine(
     options: Pair<String, String>,
     explanation: String,
     sound: SoundManager,
-    onComplete: (score: Int, metric: String) -> Unit
+    onComplete: (TrainingResultData) -> Unit
 ) {
     val nciColors = NciThemeTokens.colors
     var picked by remember { mutableStateOf<String?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Qual costuma aparecer primeiro em você sob pressão?", style = MaterialTheme.typography.bodyLarge)
-        listOf(options.first, options.second).forEach { opt ->
+        listOf(options.first, options.second).forEachIndexed { idx, opt ->
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -679,7 +859,21 @@ fun SelfTestEngine(
                     .clickable(enabled = picked == null) {
                         picked = opt
                         sound.playSuccess()
-                        onComplete(100, opt.take(22))
+                        val rType = when {
+                            opt.contains("corpo", ignoreCase = true) -> "AUTOTESTE_CORPO"
+                            opt.contains("emoção", ignoreCase = true) || opt.contains("emoc", ignoreCase = true) -> "AUTOTESTE_EMOCAO"
+                            opt.contains("cálculo", ignoreCase = true) -> "AUTOTESTE_LOGICO"
+                            else -> "AUTOTESTE_SENTIMENTO"
+                        }
+                        onComplete(
+                            TrainingResultData(
+                                score = 85,
+                                metricLabel = if (idx == 0) "Perfil A" else "Perfil B",
+                                responseType = rType,
+                                summaryNote = "Autoteste registrado: $opt.",
+                                respectedDelay = true
+                            )
+                        )
                     },
                 shape = RoundedCornerShape(14.dp),
                 color = if (picked == opt) nciColors.nciGoldContainer else MaterialTheme.colorScheme.surfaceContainer,
@@ -699,12 +893,13 @@ fun SelfTestEngine(
 @Composable
 fun PrecisionHoldEngine(
     sound: SoundManager,
-    onComplete: (score: Int, metric: String) -> Unit
+    onComplete: (TrainingResultData) -> Unit
 ) {
     val nciColors = NciThemeTokens.colors
     var taps by remember { mutableIntStateOf(0) }
     var lastTap by remember { mutableLongStateOf(0L) }
     var goodRhythm by remember { mutableIntStateOf(0) }
+    var totalDeltaMs by remember { mutableLongStateOf(0L) }
     val goal = 6
 
     Column(
@@ -727,7 +922,8 @@ fun PrecisionHoldEngine(
                     val now = System.currentTimeMillis()
                     if (lastTap > 0L) {
                         val diff = now - lastTap
-                        if (diff in 1400L..2800L) goodRhythm += 1
+                        totalDeltaMs += diff
+                        if (diff in 1500L..2600L) goodRhythm += 1
                     } else {
                         goodRhythm += 1
                     }
@@ -735,8 +931,19 @@ fun PrecisionHoldEngine(
                     taps += 1
                     sound.playTick()
                     if (taps >= goal) {
-                        val acc = ((goodRhythm.toFloat() / goal) * 100).toInt().coerceIn(30, 100)
-                        onComplete(acc, "Ritmo $acc%")
+                        val acc = ((goodRhythm.toFloat() / goal) * 100).toInt().coerceIn(25, 100)
+                        val avgMs = if (goal > 1) (totalDeltaMs / (goal - 1)).toInt() else 0
+                        onComplete(
+                            TrainingResultData(
+                                score = acc,
+                                metricLabel = "Ritmo $acc% (méd. ${avgMs}ms)",
+                                responseType = if (acc >= 75) "PRECISAO_ALTA" else "DELAY_NAO_RESPEITADO",
+                                summaryNote = "Precisão rítmica de $acc% (intervalo médio ${avgMs} ms, meta 2000 ms).",
+                                reactionMs = avgMs,
+                                precisionPct = acc,
+                                respectedDelay = avgMs >= 1450
+                            )
+                        )
                     }
                 },
             contentAlignment = Alignment.Center

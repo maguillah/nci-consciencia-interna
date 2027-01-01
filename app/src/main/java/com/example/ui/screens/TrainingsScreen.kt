@@ -27,8 +27,6 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -40,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,54 +49,109 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.audio.SoundManager
+import com.example.data.NciAnalyzer
 import com.example.data.content.TrainingsRepository
+import com.example.data.db.ProgramDayEntity
 import com.example.data.db.TrainingRecordEntity
+import com.example.data.model.LastTrainingImpact
+import com.example.data.model.NciAnalysisReport
 import com.example.data.model.TrainingCategory
 import com.example.data.model.TrainingEngine
 import com.example.data.model.TrainingItem
+import com.example.data.model.TrainingResultData
 import com.example.ui.theme.NciThemeTokens
+
+enum class TrainingsSubTab(val label: String) {
+    LIST("39 Treinos"),
+    ANALYSIS("Estado do NCI"),
+    HISTORY("Histórico")
+}
 
 @Composable
 fun TrainingsScreen(
     records: List<TrainingRecordEntity>,
+    analysis: NciAnalysisReport,
+    programDays: Map<Int, ProgramDayEntity>,
     currentStreak: Int,
     sound: SoundManager,
+    activeSubTab: TrainingsSubTab = TrainingsSubTab.LIST,
+    onSubTabChange: (TrainingsSubTab) -> Unit = {},
     externalOpenTraining: TrainingItem? = null,
     onConsumeExternalOpen: () -> Unit = {},
-    onTrainingCompleted: (TrainingItem, Int, String, Int?) -> Unit
+    onTrainingResult: (TrainingItem, TrainingResultData, (LastTrainingImpact) -> Unit) -> Unit
 ) {
+    val nciColors = NciThemeTokens.colors
     var activeTraining by remember(externalOpenTraining) { mutableStateOf(externalOpenTraining) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<TrainingCategory?>(null) }
 
-    val bestByTraining = remember(records) {
+    val latestByTraining = remember(records) {
         records.groupBy { it.trainingId }.mapValues { (_, list) -> list.maxByOrNull { it.completedAt } }
     }
 
-    AnimatedContent(targetState = activeTraining, label = "training_switch") { item ->
-        if (item != null) {
-            TrainingPlayerView(
-                training = item,
-                sound = sound,
-                lastMetric = bestByTraining[item.id]?.metricLabel,
-                onBack = {
-                    activeTraining = null
-                    onConsumeExternalOpen()
-                },
-                onComplete = { score, metric, xpOverride ->
-                    onTrainingCompleted(item, score, metric, xpOverride)
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (activeTraining == null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TrainingsSubTab.entries.forEach { tab ->
+                    FilterChip(
+                        selected = activeSubTab == tab,
+                        onClick = { onSubTabChange(tab) },
+                        label = { Text(tab.label) },
+                        modifier = Modifier.testTag("trainings_subtab_${tab.name.lowercase()}"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = nciColors.nciGoldContainer,
+                            selectedLabelColor = nciColors.nciGold
+                        )
+                    )
                 }
-            )
-        } else {
-            TrainingListView(
-                bestByTraining = bestByTraining,
-                currentStreak = currentStreak,
-                searchQuery = searchQuery,
-                onSearchChange = { searchQuery = it },
-                selectedCategory = selectedCategory,
-                onCategoryChange = { selectedCategory = it },
-                onStartTraining = { activeTraining = it }
-            )
+            }
+        }
+
+        AnimatedContent(targetState = activeTraining, label = "training_switch") { item ->
+            if (item != null) {
+                TrainingPlayerView(
+                    training = item,
+                    sound = sound,
+                    lastRecord = latestByTraining[item.id],
+                    onBack = {
+                        activeTraining = null
+                        onConsumeExternalOpen()
+                    },
+                    onOpenAnalysis = {
+                        activeTraining = null
+                        onConsumeExternalOpen()
+                        onSubTabChange(TrainingsSubTab.ANALYSIS)
+                    },
+                    onSubmitResult = { result, onImpactReady ->
+                        onTrainingResult(item, result, onImpactReady)
+                    }
+                )
+            } else {
+                when (activeSubTab) {
+                    TrainingsSubTab.LIST -> TrainingListView(
+                        bestByTraining = latestByTraining,
+                        analysis = analysis,
+                        currentStreak = currentStreak,
+                        searchQuery = searchQuery,
+                        onSearchChange = { searchQuery = it },
+                        selectedCategory = selectedCategory,
+                        onCategoryChange = { selectedCategory = it },
+                        onStartTraining = { activeTraining = it }
+                    )
+                    TrainingsSubTab.ANALYSIS -> NciAnalysisDashboardView(
+                        report = analysis,
+                        programDays = programDays,
+                        onStartTraining = { activeTraining = it }
+                    )
+                    TrainingsSubTab.HISTORY -> TrainingHistoryView(records = records)
+                }
+            }
         }
     }
 }
@@ -105,6 +159,7 @@ fun TrainingsScreen(
 @Composable
 private fun TrainingListView(
     bestByTraining: Map<Int, TrainingRecordEntity?>,
+    analysis: NciAnalysisReport,
     currentStreak: Int,
     searchQuery: String,
     onSearchChange: (String) -> Unit,
@@ -128,7 +183,7 @@ private fun TrainingListView(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
@@ -139,12 +194,11 @@ private fun TrainingListView(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "${bestByTraining.size} de ${all.size} praticados • Programa diário 10–20 min",
+                    text = "${bestByTraining.size}/${all.size} praticados • Estado atual: ${analysis.overallState.label} (${analysis.overallState.scaleCode})",
                     style = MaterialTheme.typography.bodySmall,
-                    color = nciColors.nciGold
+                    color = stateColorFor(analysis.overallState)
                 )
                 Spacer(Modifier.height(10.dp))
-                // 7 & 21 days milestones pill card
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
@@ -230,6 +284,7 @@ private fun TrainingListView(
 
         items(filtered, key = { it.id }) { training ->
             val lastRecord = bestByTraining[training.id]
+            val fn = NciAnalyzer.functionForTraining(training.id)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -264,7 +319,7 @@ private fun TrainingListView(
                                 )
                             }
                             Text(
-                                text = "${training.durationLabel} • +${training.xpReward} XP",
+                                text = "${fn.shortLabel} • ${training.durationLabel}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -283,7 +338,7 @@ private fun TrainingListView(
                         if (lastRecord != null) {
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "Último: ${lastRecord.metricLabel}",
+                                text = "Último: ${lastRecord.metricLabel} (${lastRecord.score}/100)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = nciColors.success
                             )
@@ -323,13 +378,16 @@ private fun MilestoneTag(label: String, reached: Boolean) {
 private fun TrainingPlayerView(
     training: TrainingItem,
     sound: SoundManager,
-    lastMetric: String?,
+    lastRecord: TrainingRecordEntity?,
     onBack: () -> Unit,
-    onComplete: (score: Int, metric: String, xpOverride: Int?) -> Unit
+    onOpenAnalysis: () -> Unit,
+    onSubmitResult: (TrainingResultData, (LastTrainingImpact) -> Unit) -> Unit
 ) {
     BackHandler(onBack = onBack)
     val nciColors = NciThemeTokens.colors
-    var resultText by remember(training.id) { mutableStateOf<String?>(null) }
+    var attemptNonce by remember(training.id) { mutableIntStateOf(0) }
+    var impact by remember(training.id, attemptNonce) { mutableStateOf<LastTrainingImpact?>(null) }
+    val fn = remember(training.id) { NciAnalyzer.functionForTraining(training.id) }
 
     Column(
         modifier = Modifier
@@ -343,7 +401,7 @@ private fun TrainingPlayerView(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar")
             }
             Text(
-                text = "${training.code} • ${training.category.label}",
+                text = "${training.code} • Função: ${fn.label}",
                 style = MaterialTheme.typography.labelMedium,
                 color = nciColors.nciGold
             )
@@ -361,88 +419,44 @@ private fun TrainingPlayerView(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (lastMetric != null) {
+            if (lastRecord != null && impact == null) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Último resultado salvo: $lastMetric",
+                    text = "Último resultado: ${lastRecord.metricLabel} (${lastRecord.score}/100)",
                     style = MaterialTheme.typography.labelSmall,
                     color = nciColors.success
                 )
             }
         }
 
-        if (resultText != null) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = nciColors.successContainer,
-                border = BorderStroke(1.dp, nciColors.success)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Resultado registrado offline", style = MaterialTheme.typography.titleMedium, color = nciColors.success)
-                    Text(resultText ?: "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                }
-            }
-            Button(
-                onClick = onBack,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = nciColors.nciGold)
-            ) {
-                Text("Voltar para os 39 treinos", color = MaterialTheme.colorScheme.onPrimary)
-            }
+        val currentImpact = impact
+        if (currentImpact != null) {
+            PostTrainingImpactView(
+                impact = currentImpact,
+                currentState = currentImpact.newOverallState,
+                onRetry = { attemptNonce += 1 },
+                onOpenAnalysis = onOpenAnalysis,
+                onBackToList = onBack
+            )
         } else {
+            val callback: (TrainingResultData) -> Unit = { result ->
+                onSubmitResult(result) { readyImpact -> impact = readyImpact }
+            }
             when (training.engine) {
-                TrainingEngine.COUNTDOWN_STEPS -> CountdownStepsEngine(training, sound) { s, m ->
-                    resultText = "$m (nota $s/100)"
-                    onComplete(s, m, null)
-                }
-                TrainingEngine.BREATHING -> BreathingPacerEngine(sound) { s, m ->
-                    resultText = "$m (nota $s/100)"
-                    onComplete(s, m, null)
-                }
-                TrainingEngine.BODY_CHECKLIST -> BodyChecklistEngine(training.checklistItems, sound) { s, m ->
-                    resultText = m
-                    onComplete(s, m, null)
-                }
-                TrainingEngine.SANDPILE_GAME -> SandpileStickGame(sound) { s, m ->
-                    resultText = m
-                    onComplete(s, m, null)
-                }
-                TrainingEngine.BALANCE_STEADY -> BalanceSteadyEngine(sound) { s, m ->
-                    resultText = "$m (nota $s/100)"
-                    onComplete(s, m, null)
-                }
-                TrainingEngine.PRECISION_HOLD -> PrecisionHoldEngine(sound) { s, m ->
-                    resultText = m
-                    onComplete(s, m, null)
-                }
-                TrainingEngine.CALM_QUIZ_TIMER -> CalmQuizEngine(training.quizItems, sound) { s, m ->
-                    resultText = "$m (nota $s/100)"
-                    onComplete(s, m, null)
-                }
-                TrainingEngine.REACTION_MS -> ReactionMsEngine(sound) { s, m ->
-                    resultText = "Tempo de reação: $m"
-                    onComplete(s, m, null)
-                }
-                TrainingEngine.AB_CONFLICT -> AbConflictEngine(sound) { s, m ->
-                    resultText = m
-                    onComplete(s, m, null)
-                }
-                TrainingEngine.SOCIAL_TEST -> SocialTestEngine(training.socialScenarios, sound) { s, m ->
-                    resultText = m
-                    onComplete(s, m, null)
-                }
-                TrainingEngine.REWARD_DELAY -> RewardDelayEngine(sound) { s, m, xp ->
-                    resultText = m
-                    onComplete(s, m, xp)
-                }
+                TrainingEngine.COUNTDOWN_STEPS -> CountdownStepsEngine(training, sound, callback)
+                TrainingEngine.BREATHING -> BreathingPacerEngine(sound, callback)
+                TrainingEngine.BODY_CHECKLIST -> BodyChecklistEngine(training.checklistItems, sound, callback)
+                TrainingEngine.SANDPILE_GAME -> SandpileStickGame(sound, callback)
+                TrainingEngine.BALANCE_STEADY -> BalanceSteadyEngine(sound, callback)
+                TrainingEngine.PRECISION_HOLD -> PrecisionHoldEngine(sound, callback)
+                TrainingEngine.CALM_QUIZ_TIMER -> CalmQuizEngine(training.quizItems, sound, callback)
+                TrainingEngine.REACTION_MS -> ReactionMsEngine(sound, callback)
+                TrainingEngine.AB_CONFLICT -> AbConflictEngine(sound, callback)
+                TrainingEngine.SOCIAL_TEST -> SocialTestEngine(training.socialScenarios, sound, callback)
+                TrainingEngine.REWARD_DELAY -> RewardDelayEngine(sound, callback)
                 TrainingEngine.SELF_TEST -> {
                     val opts = training.selfTestOptions ?: ("Corpo primeiro" to "Emoção primeiro")
-                    SelfTestEngine(opts, training.selfTestExplanation, sound) { s, m ->
-                        resultText = "Perfil anotado: $m"
-                        onComplete(s, m, null)
-                    }
+                    SelfTestEngine(opts, training.selfTestExplanation, sound, callback)
                 }
             }
         }

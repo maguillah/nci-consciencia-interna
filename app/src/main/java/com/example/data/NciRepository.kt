@@ -99,17 +99,34 @@ class NciRepository(private val dao: NciDao) {
         score: Int,
         metricLabel: String,
         xpEarned: Int,
+        functionKey: String,
+        responseType: String,
+        reactionMs: Int,
+        precisionPct: Int,
+        respectedDelay: Boolean?,
+        summaryNote: String,
         isDailyPractice: Boolean = false
-    ) {
-        dao.insertTrainingRecord(
-            TrainingRecordEntity(
-                trainingId = trainingId,
-                score = score,
-                metricLabel = metricLabel,
-                xpEarned = xpEarned
-            )
+    ): TrainingRecordEntity {
+        val entity = TrainingRecordEntity(
+            trainingId = trainingId,
+            score = score,
+            metricLabel = metricLabel,
+            xpEarned = xpEarned,
+            completedAt = System.currentTimeMillis(),
+            functionKey = functionKey,
+            responseType = responseType,
+            reactionMs = reactionMs,
+            precisionPct = precisionPct,
+            respectedDelay = when (respectedDelay) {
+                true -> 1
+                false -> 0
+                null -> -1
+            },
+            summaryNote = summaryNote
         )
+        dao.insertTrainingRecord(entity)
         awardXpAndActivity(xpAmount = xpEarned, markDailyPractice = isDailyPractice)
+        return entity
     }
 
     suspend fun recordSimulation(simulationId: Int, chosenLayer: String, xpEarned: Int) {
